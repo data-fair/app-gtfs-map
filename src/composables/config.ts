@@ -11,11 +11,6 @@ export interface ConfigState {
   error: ComputedRef<string | null>
 }
 
-/** Vrai quand l'application est servie par data-fair en mode brouillon de configuration. */
-export function isDraftMode (search = window.location.search): boolean {
-  return new URLSearchParams(search).get('draft') === 'true'
-}
-
 export function createConfig () {
   const application = window.APPLICATION as Application & { href: string, apiUrl: string }
   const config = ref<any>(application?.configuration || {})
@@ -24,8 +19,8 @@ export function createConfig () {
   const dataset = computed(() => (config.value as Config)?.datasets?.[0] as unknown as Dataset | undefined)
 
   const error = computed(() => {
-    if (!config.value) return 'Il n\'y a pas de configuration définie'
-    if (!dataset.value) return 'Veuillez sélectionner un jeu de données GTFS'
+    if (!config.value) return 'noConfig'
+    if (!dataset.value) return 'noDataset'
     return null
   })
 

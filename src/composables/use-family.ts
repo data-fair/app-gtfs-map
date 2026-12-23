@@ -48,7 +48,9 @@ export function useFamily () {
 
   // état de la détection, pour l'erreur affichée quand la famille est introuvable
   const resolved = ref(false)
-  const error = ref<string | null>(null)
+  const error = ref<'metadataNotFound' | 'metadataUnavailable' | null>(null)
+  // a linked dataset could not be read (rights, outage): an incomplete family is then not a configuration error
+  const partial = ref(false)
 
   // dernière URL de flux pré-remplie par l'application : permet de distinguer une URL
   // pré-remplie (remplaçable lors d'un changement de jeu) d'une URL saisie manuellement
@@ -66,6 +68,7 @@ export function useFamily () {
     if ((!dataset?.href && !dataset?.id) || resolving) return
     resolving = true
     error.value = null
+    partial.value = false
     try {
       const selfHref = dataset.href ?? datasetDocUrl(application.apiUrl, dataset.id)
       const selfDoc: MetadataDoc = await fetchJson(selfHref)
@@ -100,7 +103,8 @@ export function useFamily () {
               carrierFallback = doc
             }
           }
-        } catch {
+        } catch (err: any) {
+          if (err?.status !== 404) partial.value = true
           // un jeu lié indisponible n'empêche pas d'afficher les autres couches
         }
       }))
@@ -121,6 +125,7 @@ export function useFamily () {
           })
         }
       } catch {
+        partial.value = true
         // fragments unavailable: the relatedDatasets links remain
       }
 
@@ -167,10 +172,10 @@ export function useFamily () {
       }
 
       resolved.value = true
-    } catch {
+    } catch (err: any) {
       // le jeu est peut-être en cours de finalisation : erreur remontée seulement si
       // aucune couche n'est déjà disponible dans la configuration
-      error.value = 'Impossible de charger les jeux de données liés. Le jeu sélectionné est peut-être en cours de finalisation.'
+      error.value = err?.status === 404 ? 'metadataNotFound' : 'metadataUnavailable'
     } finally {
       resolving = false
     }
@@ -179,5 +184,5 @@ export function useFamily () {
   // une clé stable (id + href) évite de repartir sur le simple echo set-config du draft
   watch(() => `${metadataDataset.value?.id}|${metadataDataset.value?.href}`, resolve, { immediate: true })
 
-  return { metadataDataset, shapesDataset, stopsDataset, stopTimesDataset, realtimeUrl, resolved, error }
+  return { metadataDataset, shapesDataset, stopsDataset, stopTimesDataset, realtimeUrl, resolved, error, partial }
 }

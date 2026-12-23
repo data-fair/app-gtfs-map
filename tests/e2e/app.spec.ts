@@ -56,14 +56,6 @@ test.describe('app-gtfs-map', () => {
     await expect(page.getByText(/Aucun jeu lié/)).toHaveCount(0)
   })
 
-  test('signale une configuration inexploitable sans jeu lié « tracés » ni « arrêts »', async ({ page }) => {
-    await mockApp(page, { withoutRelated: true, withoutRealtime: true })
-    await page.goto('/')
-
-    // le contrôle positif est le test précédent : ici l'état d'erreur doit être visible
-    await expect(page.getByText(/Aucun jeu lié/)).toBeVisible({ timeout: 10000 })
-  })
-
   test('affiche la carte sans statut temps réel quand le flux est absent', async ({ page }) => {
     await mockApp(page, { withoutRealtime: true })
     await page.goto('/')

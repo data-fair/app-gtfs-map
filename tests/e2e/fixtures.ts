@@ -224,6 +224,8 @@ export async function mockApp (page: Page, options: MockOptions = {}) {
       doc.partOf = { type: 'dataset', id: 'gtfs-meta' }
     }
   }
+  // l'application signale ce qui l'empêche de s'afficher, dans tous les modes
+  await page.route('**/api/v1/applications/app1/error', route => route.fulfill({ status: 204 }))
   // fragments listing: only the grouped family has fragments
   await page.route(url => url.pathname.endsWith('/api/v1/datasets') && url.searchParams.has('partOf'), route => route.fulfill({
     json: options.grouped
@@ -288,4 +290,13 @@ export async function clickMapAt (page: Page, lngLat: [number, number], { empty 
     return { x: p.x, y: p.y }
   }, lngLat)
   await page.mouse.click(box.x + point.x, box.y + point.y)
+}
+
+/** Messages signalés à data-fair (POST {href}/error) depuis le chargement de la page. */
+export function collectReports (page: Page): string[] {
+  const reports: string[] = []
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().endsWith('/api/v1/applications/app1/error')) reports.push(request.postDataJSON().message)
+  })
+  return reports
 }

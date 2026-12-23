@@ -32,8 +32,8 @@
   ],
   "dependencies": {
     "@data-fair/lib-utils": "^1.14.0",
-    "@data-fair/lib-vue": "^1.31.1",
-    "@data-fair/lib-vuetify": "^2.5.2",
+    "@data-fair/lib-vue": "^1.35.0",
+    "@data-fair/lib-vuetify": "^2.7.0",
     "@mdi/js": "^7.4.47",
     "@vueuse/core": "^14.2.1",
     "dayjs": "^1.11.20",
@@ -46,8 +46,8 @@
   },
   "peerDependencies": {
     "@data-fair/lib-utils": "^1.14.0",
-    "@data-fair/lib-vue": "^1.31.1",
-    "@data-fair/lib-vuetify": "^2.5.2",
+    "@data-fair/lib-vue": "^1.35.0",
+    "@data-fair/lib-vuetify": "^2.7.0",
     "@vueuse/core": ">=10",
     "dayjs": "1",
     "ofetch": "1",

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch, type Ref } from 'vue'
 import type { FeatureCollection } from 'geojson'
-import { mdiBus } from '@mdi/js'
+import { useI18n } from 'vue-i18n'
+import DfApplicationError from '@data-fair/lib-vuetify/application-error.vue'
 import DfUiNotif from '@data-fair/lib-vuetify/ui-notif.vue'
 import { useUiNotif } from '@data-fair/lib-vue/ui-notif.js'
-import { isDraftMode, useConfig } from './composables/config'
+import { useConfig } from './composables/config'
 import reactiveSearchParams from '@data-fair/lib-vue/reactive-search-params-global.js'
 import { useFamily } from './composables/use-family'
 import {
@@ -22,6 +23,7 @@ import { filterVehiclesByRoutes, useVehicles } from './composables/use-vehicles'
 import MapWrapper from './components/map-wrapper.vue'
 import styleOverrides from './assets/styles.json'
 
+const { t } = useI18n()
 const { config, error } = useConfig()
 const { sendUiNotif } = useUiNotif()
 const family = useFamily()
@@ -41,7 +43,7 @@ const styleUrl = computed(() => {
 /* Chargement des couches statiques                                    */
 /* ------------------------------------------------------------------ */
 
-type LayerStatus = 'idle' | 'loading' | 'done' | 'error'
+type LayerStatus = 'idle' | 'loading' | 'done' | 'error' | 'notFound'
 
 const rawShapes = shallowRef<FeatureCollection | null>(null)
 const rawStops = shallowRef<FeatureCollection | null>(null)
@@ -79,8 +81,7 @@ const stops = computed(() => filterStopsByRouteNames(filterPlatformStops(rawStop
 
 /** Les deux chargements de couches sont terminés (succès ou échec). */
 const layersSettled = computed(() =>
-  (shapesStatus.value === 'done' || shapesStatus.value === 'error') &&
-  (stopsStatus.value === 'done' || stopsStatus.value === 'error') &&
+  [shapesStatus.value, stopsStatus.value].every(status => status !== 'idle' && status !== 'loading') &&
   // tant que la famille n'est pas résolue, un `href` encore absent n'est pas un état final
   (family.resolved.value || !!family.error.value ||
     !!family.shapesDataset.value?.href || !!family.stopsDataset.value?.href))
@@ -103,10 +104,29 @@ async function loadLayer (dataset: LinkedRef | null | undefined, target: typeof 
     }
     status.value = 'done'
   } catch (err: any) {
+    if (err?.status === 404) {
+      status.value = 'notFound'
+      return
+    }
     status.value = 'error'
-    sendUiNotif({ type: 'error', msg: `Échec du chargement de la couche « ${dataset.title} »`, error: err })
+    notifLayerError(dataset, err)
   }
 }
+
+function notifLayerError (dataset: LinkedRef, error?: any) {
+  sendUiNotif({ type: 'error', msg: `Échec du chargement de la couche « ${dataset.title} »`, error })
+}
+
+// every configured layer was deleted: nothing to draw; a single one is only notified
+const layersNotFound = computed(() => {
+  const statuses = [family.shapesDataset.value && shapesStatus.value, family.stopsDataset.value && stopsStatus.value].filter(Boolean)
+  return layersSettled.value && !!statuses.length && statuses.every(status => status === 'notFound')
+})
+watch(layersSettled, (settled) => {
+  if (!settled || layersNotFound.value) return
+  if (shapesStatus.value === 'notFound') notifLayerError(family.shapesDataset.value!)
+  if (stopsStatus.value === 'notFound') notifLayerError(family.stopsDataset.value!)
+})
 
 // surveille le href (et non l'objet) : l'echo set-config du draft renvoie un nouvel objet
 // à chaque sauvegarde, ce qui relancerait inutilement le téléchargement des couches
@@ -220,14 +240,15 @@ const vehicleCount = computed(() => {
 
 const mapReady = ref(false)
 
-const familyError = computed(() => {
+/** What keeps the map from being displayed, props of the shared error component. */
+const applicationError = computed(() => {
+  if (error.value) return { kind: 'incompleteConfig', detail: t(error.value) } as const
   const hasLayers = !!family.shapesDataset.value || !!family.stopsDataset.value
   // l'erreur de résolution n'est affichée que si la configuration n'a pas déjà des couches
-  if (family.error.value && !hasLayers) return family.error.value
-  if (!family.resolved.value) return null
-  if (!hasLayers) {
-    return 'Aucun jeu lié « tracés » ou « arrêts » n\'a été trouvé : sélectionnez un jeu de données produit par le traitement GTFS.'
-  }
+  if (layersNotFound.value || (family.error.value === 'metadataNotFound' && !hasLayers)) return { kind: 'datasetNotFound' } as const
+  // rights of the visitor or temporary failure: shown, never reported
+  if (family.error.value && !hasLayers) return { message: t('metadataUnavailable'), report: false }
+  if (family.resolved.value && !hasLayers) return { kind: 'incompleteConfig', detail: t('noLayers'), report: !family.partial.value } as const
   return null
 })
 
@@ -236,17 +257,15 @@ const title = computed(() => {
   return t.replace(/\s*-\s*métadonnées\s*$/i, '') || 'Réseau de transport'
 })
 
-const displayError = computed(() => error.value ?? familyError.value ?? undefined)
-
 /* ------------------------------------------------------------------ */
 /* Capture (miniature et captures data-fair)                           */
 /* ------------------------------------------------------------------ */
 
 let captureCalled = false
-watch([mapReady, lastUpdated, layersSettled, displayError], () => {
+watch([mapReady, lastUpdated, layersSettled, applicationError], () => {
   if (captureCalled) return
   // configuration inexploitable : capturer quand même pour ne pas attendre le timeout du service
-  if (displayError.value) {
+  if (applicationError.value) {
     captureCalled = true
     window.triggerCapture?.(false)
     return
@@ -259,32 +278,17 @@ watch([mapReady, lastUpdated, layersSettled, displayError], () => {
     requestAnimationFrame(() => window.triggerCapture?.(false))
   }
 }, { immediate: true })
-
-// rapport d'erreur de configuration : uniquement en mode draft, sinon un POST réussi
-// ferait passer l'application en erreur (cf. contrat POST {application.href}/error)
-watch(error, (message) => {
-  if (message && isDraftMode() && window.parent !== window) {
-    fetch(window.APPLICATION.href + '/error', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ message })
-    }).catch(() => {})
-  }
-}, { immediate: true })
 </script>
 
 <template>
   <v-app>
     <v-main>
-      <template v-if="error || familyError">
-        <div class="empty-wrap">
-          <v-empty-state
-            :title="displayError"
-            headline="Configuration incomplète"
-            :icon="mdiBus"
-          />
-        </div>
-      </template>
+      <div
+        v-if="applicationError"
+        class="empty-wrap"
+      >
+        <DfApplicationError v-bind="applicationError" />
+      </div>
       <MapWrapper
         v-else
         :shapes="shapes"
@@ -314,9 +318,22 @@ watch(error, (message) => {
         @select-route="selectRoute"
       />
     </v-main>
-    <DfUiNotif />
+    <DfUiNotif v-if="!applicationError" />
   </v-app>
 </template>
+
+<i18n lang="yaml">
+fr:
+  noConfig: Cette application n'est pas encore configurée.
+  noDataset: Sélectionnez un jeu de données GTFS.
+  noLayers: "Aucun jeu lié « tracés » ou « arrêts » n'a été trouvé : sélectionnez un jeu de données produit par le traitement GTFS."
+  metadataUnavailable: Les jeux de données liés n'ont pas pu être chargés. Le jeu sélectionné est peut-être en cours de traitement, réessayez dans quelques minutes.
+en:
+  noConfig: This application has not been configured yet.
+  noDataset: Select a GTFS dataset.
+  noLayers: "No linked shapes or stops dataset was found: select a dataset produced by the GTFS processing."
+  metadataUnavailable: The linked datasets could not be loaded. The selected dataset may still be processing, try again in a few minutes.
+</i18n>
 
 <style scoped>
 .empty-wrap {
